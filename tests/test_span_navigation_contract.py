@@ -730,7 +730,8 @@ globalThis.fetch = async (_url, options) => {
     data = { node: { trace: { spans: { edges: spans.map((node) => ({ node })) } } } };
   } else if (query.includes("NavigatorSpanPage")) {
     spanPageCalls.push(variables);
-    const page = variables.filter && !variables.rootOnly ? spans : [root];
+    const rootOnly = /\bparent_span is None\b/.test(variables.filter || "");
+    const page = variables.filter && !rootOnly ? spans : [root];
     data = {
       node: {
         spans: {
@@ -787,14 +788,22 @@ process.stdout.write(JSON.stringify({
 
     assert result["target"]["worker"] is None
     calls = result["spanPageCalls"]
-    assert calls[0]["rootOnly"] is True  # Fleet → Agent
-    assert calls[1]["rootOnly"] is False  # Agent → worker/stageless split
+    # Root scope travels in the filter (Phoenix 20 has no rootSpansOnly, #122).
+    assert all("rootOnly" not in call for call in calls)
+    assert calls[0]["filter"] == "parent_span is None"  # Fleet → Agent
+    assert "parent_span is None" not in calls[1]["filter"]  # Agent → worker/stageless split
     # The next mounted drill must be the exact-agent, root-only stageless
     # bucket. Before the fix this was a worker filter (gate for this fixture).
-    assert calls[2]["rootOnly"] is True
     assert calls[2]["filter"] == (
-        'attributes["kestrel"]["agent_name"] == \'talon\''
+        '(attributes["kestrel"]["agent_name"] == \'talon\') and parent_span is None'
     )
+    # Session → Turn: the run's ROOT spans only, keyed by the attribute that
+    # identified the session (talon stamps kestrel.run_id, no session id).
+    assert calls[3]["filter"] == (
+        '(attributes["kestrel"]["run_id"] == \'UncleSaurus/widget#7\') and parent_span is None'
+    )
+    # The turn-summary read that follows is by exact parent id, never root-scoped.
+    assert "parent_span is None" not in calls[4]["filter"]
     assert ">worker<" not in result["inspector"]
     assert "obs-nav__row--selected" in result["tree"]
     assert "UncleSaurus/widget#7" in result["tree"]

@@ -74,6 +74,17 @@ uv run pytest
   with this package installed resolved to a broken pair (issue #99, kestrel-sovereign#2865).
   Compatibility with newer SDKs is proven by the `test-latest-sdk` CI leg, not asserted by a pin.
   If that leg goes red, fix the code or raise the floor; do not reintroduce a ceiling.
+- The Timeline and Navigator talk to Phoenix through one set of GraphQL documents in
+  `fleet/static/phoenix.js`. The host picks the Phoenix version, not this package. Every
+  document is validated against the vendored `tests/fixtures/phoenix_schema_<version>.graphql`
+  AND, wherever `arize-phoenix` is importable, against the installed Phoenix's own schema. The
+  `test-latest-phoenix` CI leg installs the newest Phoenix with `KESTREL_REQUIRE_PHOENIX=1`, so
+  those tests fail there instead of skipping. The vendored snapshot alone is not enough: pinned at
+  17.7.0, it stayed green while Phoenix 20 rejected every span page (#122). Root-only pages go
+  through `spanPageFilter` (`parent_span is None`, Phoenix's orphan-aware root); Phoenix 20 has
+  no `rootSpansOnly`. To refresh the snapshot, regenerate it from the installed package:
+  `python -c "from phoenix.server.api.schema import build_graphql_schema as b; print(b().as_str())"`,
+  then replace the old file and the version constant in `tests/test_navigator_read_model.py`.
 - Fleet UI panels are always-on: `UIContributions.capability=None` (host gate bug fixed separately in
   kestrel-sovereign#2459).
 - User-message content is never recorded on any span; keep the hook observational, non-blocking, and
