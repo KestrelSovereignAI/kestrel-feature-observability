@@ -67,8 +67,9 @@ test = [
     "pytest-asyncio>=1.1.0",
     # The shared Two Axes fixture is part of the runtime contract from 0.38.1.
     "kestrel-sovereign-sdk[metrics]>=0.38.1,<1",
-    # Validates the navigator's GraphQL documents against the vendored Phoenix
-    # 17.7.0 schema (tests/fixtures/phoenix_schema_17.7.0.graphql).
+    # Validates the Timeline/Navigator GraphQL documents against the vendored
+    # Phoenix schema (tests/fixtures/phoenix_schema_<version>.graphql) and,
+    # where arize-phoenix is installed, against its live schema (#122).
     "graphql-core>=3.2",
 ]
 

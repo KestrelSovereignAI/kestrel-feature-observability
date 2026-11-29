@@ -77,6 +77,13 @@ process boundaries):
 > the arize-phoenix bump that resolves it is blocked by kestrel-sovereign's
 > `fastapi` pin.
 
+> **Phoenix version:** the Timeline and Navigator need the host to run
+> **Phoenix 20 or newer** (kestrel-sovereign pins `arize-phoenix>=20.23` since
+> #3689). Phoenix 20 removed `rootSpansOnly`, so root-only pages express the root
+> restriction in the span filter (`parent_span is None`, #122). Phoenix 17.x has
+> no `parent_span` filter name and reads it as a missing attribute, so on a 17.x
+> host the Agents and Turns levels would list child spans as roots, with no error.
+
 > This package supersedes the separate `kestrel-feature-observability-fleet`
 > package, which is deprecated.
 

@@ -797,6 +797,13 @@ process.stdout.write(JSON.stringify({
     assert calls[2]["filter"] == (
         '(attributes["kestrel"]["agent_name"] == \'talon\') and parent_span is None'
     )
+    # Session → Turn: the run's ROOT spans only, keyed by the attribute that
+    # identified the session (talon stamps kestrel.run_id, no session id).
+    assert calls[3]["filter"] == (
+        '(attributes["kestrel"]["run_id"] == \'UncleSaurus/widget#7\') and parent_span is None'
+    )
+    # The turn-summary read that follows is by exact parent id, never root-scoped.
+    assert "parent_span is None" not in calls[4]["filter"]
     assert ">worker<" not in result["inspector"]
     assert "obs-nav__row--selected" in result["tree"]
     assert "UncleSaurus/widget#7" in result["tree"]
