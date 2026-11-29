@@ -24,6 +24,7 @@ boundaries, so both are pinned here against real artifacts:
 from __future__ import annotations
 
 import json
+import os
 import pathlib
 import re
 import shutil
@@ -137,9 +138,14 @@ def test_query_variable_types_exist_in_phoenix_schema():
 def _installed_phoenix():
     """The installed ``phoenix`` package, or skip when there is none.
 
-    The ``test-latest-phoenix`` CI leg installs it, so the tests below run
-    there against the newest published Phoenix.
+    The ``test-latest-phoenix`` CI leg installs it and sets
+    ``KESTREL_REQUIRE_PHOENIX=1``, so there a missing or unimportable Phoenix
+    fails these tests instead of skipping them.
     """
+    if os.environ.get("KESTREL_REQUIRE_PHOENIX") == "1":
+        import phoenix
+
+        return phoenix
     return pytest.importorskip("phoenix", reason="arize-phoenix not installed")
 
 
