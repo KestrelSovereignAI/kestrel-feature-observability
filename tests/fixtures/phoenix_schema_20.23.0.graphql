@@ -63,6 +63,13 @@ type AddAnnotationConfigToProjectPayload {
   project: Project!
 }
 
+"""
+Adds an example with the given value. Added examples are not linked to a span; use `addExamplesToDataset` for span-sourced examples.
+"""
+input AddDatasetExampleOperation {
+  value: DatasetExampleValueInput!
+}
+
 input AddExamplesToDatasetInput {
   datasetId: ID!
   examples: [DatasetExampleInput!]!
@@ -81,9 +88,99 @@ type AgentAssistantEnabled {
   enabled: Boolean!
 }
 
+type AgentBuiltinProviderModelSelection {
+  provider: ModelProvider!
+  modelName: String!
+}
+
+input AgentBuiltinProviderModelSelectionInput {
+  provider: ModelProvider!
+  modelName: String!
+}
+
+type AgentCustomProviderModelSelection {
+  providerId: ID!
+  modelName: String!
+}
+
+input AgentCustomProviderModelSelectionInput {
+  providerId: ID!
+  modelName: String!
+}
+
+type AgentGithubEnabled {
+  enabled: Boolean!
+}
+
+union AgentModelSelection = AgentCustomProviderModelSelection | AgentBuiltinProviderModelSelection
+
+input AgentModelSelectionInput @oneOf {
+  custom: AgentCustomProviderModelSelectionInput
+  builtin: AgentBuiltinProviderModelSelectionInput
+}
+
+type AgentSession implements Node {
+  """The Globally Unique ID of this object"""
+  id: ID!
+
+  """The title of the session."""
+  title: String!
+  createdAt: DateTime!
+  updatedAt: DateTime!
+
+  """The user that owns the session."""
+  user: User
+
+  """The text of the first user message in the session."""
+  firstInput: String
+
+  """The text of the latest assistant message in the session."""
+  latestOutput: String
+
+  """Whether the session expires after a period of inactivity."""
+  isEphemeral: Boolean!
+
+  """
+  Whether a response is currently streaming on this session, i.e. its lock has a live (non-stale) heartbeat.
+  """
+  isActive: Boolean!
+  model: AgentModelSelection!
+
+  """
+  The message ID of the most recently persisted transcript message, or null for an empty transcript.
+  """
+  lastMessageId: String
+
+  """The persisted transcript as Vercel AI UIMessage JSON objects."""
+  messages: JSON!
+}
+
+"""A connection to a list of items."""
+type AgentSessionConnection {
+  """Pagination data for this connection"""
+  pageInfo: PageInfo!
+
+  """Contains the nodes in this connection"""
+  edges: [AgentSessionEdge!]!
+}
+
+"""An edge in a connection."""
+type AgentSessionEdge {
+  """A cursor for use in pagination"""
+  cursor: String!
+
+  """The item at the end of the edge"""
+  node: AgentSession!
+}
+
+type AgentSessionRetention {
+  maxIdleDays: Int
+  maxCountPerUser: Int
+}
+
 type AgentSkill {
   """
-  The unique skill identifier used to load the skill (e.g. 'debug-trace').
+  The unique skill identifier used to load the skill (e.g. 'playground').
   """
   name: String!
 
@@ -111,6 +208,11 @@ type AgentsConfig {
   assistantProjectName: String!
 
   """
+  Whether PXI tracing and remote export are forced for all users by the PHOENIX_AGENTS_FORCE_TRACING environment variable.
+  """
+  forceTracing: Boolean!
+
+  """
   Whether PXI can expose native web search and web fetch capabilities. False when external resources are disabled or PHOENIX_AGENTS_DISABLE_WEB_ACCESS is true.
   """
   webAccessEnabled: Boolean!
@@ -121,6 +223,21 @@ type AgentsConfig {
   assistantEnabled: Boolean!
 
   """
+  Deploy-time ceiling for the PXI GitHub tools: true when external resources are allowed and PHOENIX_AGENTS_DISABLE_GITHUB is unset. When false, the GitHub settings UI is hidden entirely.
+  """
+  githubServerEnabled: Boolean!
+
+  """
+  Whether the PXI GitHub tools are effectively enabled: requires the `agent.assistant.github` system setting to be on (default on), PHOENIX_AGENTS_DISABLE_GITHUB to be unset, and external resources to be allowed.
+  """
+  githubEnabled: Boolean!
+
+  """
+  Whether a workspace-wide GitHub token is configured (the GITHUB_PERSONAL_ACCESS_TOKEN secret or environment variable). When false, each user must supply their own personal access token.
+  """
+  githubWorkspaceTokenConfigured: Boolean!
+
+  """
   Admin ceiling for persisting PXI traces in this Phoenix instance. Sourced from the `agent.assistant.trace_recording` system setting. When False, users cannot turn on local trace recording for themselves.
   """
   allowLocalTraces: Boolean!
@@ -129,6 +246,16 @@ type AgentsConfig {
   Admin ceiling for exporting PXI traces to the remote collector. Sourced from the `agent.assistant.trace_recording` system setting. When False, users cannot turn on remote trace export for themselves.
   """
   allowRemoteExport: Boolean!
+
+  """
+  Number of idle days after which agent sessions are deleted. Null means idle sessions are never deleted.
+  """
+  sessionRetentionMaxIdleDays: Int
+
+  """
+  Maximum number of agent sessions kept per user; the most recently active sessions are retained. Null means no cap.
+  """
+  sessionRetentionMaxCountPerUser: Int
 }
 
 interface Annotation {
@@ -213,6 +340,21 @@ input AnnotationFilterCondition {
   userIds: [ID]
 }
 
+type AnnotationMetricsTimeSeries {
+  data: [AnnotationMetricsTimeSeriesDataPoint!]!
+  names: [String!]!
+}
+
+type AnnotationMetricsTimeSeriesDataPoint {
+  timestamp: DateTime!
+  annotationSummaries: [AnnotationSummary!]!
+}
+
+type AnnotationNameCount {
+  name: String!
+  count: Int!
+}
+
 type AnnotationScoreTimeSeries {
   data: [AnnotationScoreTimeSeriesDataPoint!]!
   names: [String!]!
@@ -241,6 +383,11 @@ type AnnotationSummary {
   meanScore: Float
   scoreCount: Int!
   labelCount: Int!
+}
+
+enum AnnotationTimeRangeField {
+  ANNOTATION_CREATED_AT
+  SOURCE_START_TIME
 }
 
 enum AnnotationType {
@@ -333,23 +480,6 @@ enum AuthMethod {
   LDAP
 }
 
-"""
-Inputs that determine which assistant skills are available given the current state of the UI.
-"""
-input AvailableAgentSkillsInput {
-  """Whether a playground instance is mounted in the current UI context."""
-  hasPlaygroundContext: Boolean! = false
-
-  """Whether a dataset is mounted in the current UI context."""
-  hasDatasetContext: Boolean! = false
-
-  """Whether an LLM evaluator is mounted in the current UI context."""
-  hasLlmEvaluatorContext: Boolean! = false
-
-  """Whether a code evaluator is mounted in the current UI context."""
-  hasCodeEvaluatorContext: Boolean! = false
-}
-
 type AzureADTokenProvider {
   azureTenantId: String!
   azureClientId: String!
@@ -405,6 +535,21 @@ input AzureOpenAICustomProviderConfigInput {
   azureOpenaiAuthenticationMethod: AzureOpenAIAuthenticationMethodInput!
   azureOpenaiClientKwargs: AzureOpenAIClientKwargsInput!
   openaiApiType: OpenAIApiType = RESPONSES
+}
+
+input BranchAgentSessionInput {
+  id: ID!
+
+  """
+  The transcript message (UIMessage id) to branch at. A user message is excluded from the branch along with everything after it; an assistant message is included and everything after it is excluded.
+  """
+  messageId: String!
+}
+
+type BranchAgentSessionMutationPayload {
+  """The newly created branch session."""
+  agentSession: AgentSession!
+  query: Query!
 }
 
 type BuiltInEvaluator implements Evaluator & Node {
@@ -525,6 +670,7 @@ type ChatCompletionSubscriptionResult implements ChatCompletionSubscriptionPaylo
 
 input ChatPromptVersionInput {
   description: String = null
+  metadata: JSON
   templateFormat: PromptTemplateFormat!
   template: PromptChatTemplateInput!
   invocationParameters: PromptInvocationParametersInput!
@@ -664,6 +810,21 @@ type CostBreakdown {
   cost: Float
 }
 
+input CreateAgentSessionInput {
+  model: AgentModelSelectionInput!
+
+  """Optional initial title."""
+  title: String! = ""
+
+  """Whether the session should expire after a period of inactivity."""
+  isEphemeral: Boolean! = false
+}
+
+type CreateAgentSessionMutationPayload {
+  agentSession: AgentSession!
+  query: Query!
+}
+
 input CreateAnnotationConfigInput {
   annotationConfig: AnnotationConfigInput!
 }
@@ -754,7 +915,7 @@ input CreateDatasetLLMEvaluatorInput {
 
 input CreateDatasetLabelInput {
   name: String!
-  description: String
+  description: String = null
   color: String!
   datasetIds: [ID!]
 }
@@ -827,12 +988,20 @@ input CreateProjectInput {
 input CreateProjectSessionAnnotationInput {
   projectSessionId: ID!
   name: String!
-  annotatorKind: AnnotatorKind! = HUMAN
+  annotatorKind: AnnotatorKind!
   label: String = null
   score: Float = null
   explanation: String = null
   metadata: JSON!
-  source: AnnotationSource! = APP
+  source: AnnotationSource!
+  identifier: String
+}
+
+input CreateProjectSessionNoteInput {
+  session: ProjectSessionReferenceInput!
+  note: String!
+  annotatorKind: AnnotatorKind!
+  source: AnnotationSource!
   identifier: String
 }
 
@@ -880,8 +1049,11 @@ input CreateSpanAnnotationInput {
 }
 
 input CreateSpanNoteInput {
-  spanId: ID!
+  span: SpanReferenceInput!
   note: String!
+  annotatorKind: AnnotatorKind!
+  source: AnnotationSource!
+  identifier: String
 }
 
 type CreateSystemApiKeyMutationPayload {
@@ -898,6 +1070,14 @@ input CreateTraceAnnotationInput {
   score: Float = null
   explanation: String = null
   metadata: JSON!
+  source: AnnotationSource!
+  identifier: String
+}
+
+input CreateTraceNoteInput {
+  trace: TraceReferenceInput!
+  note: String!
+  annotatorKind: AnnotatorKind!
   source: AnnotationSource!
   identifier: String
 }
@@ -934,6 +1114,14 @@ type Dataset implements Node {
   description: String
   metadata: JSON!
   createdAt: DateTime!
+
+  """The user that created the dataset."""
+  createdBy: User
+
+  """
+  The user that last updated the dataset, i.e. the author of its latest version.
+  """
+  updatedBy: User
   updatedAt: DateTime!
   versions(first: Int = 50, last: Int, after: String, before: String, sort: DatasetVersionSort): DatasetVersionConnection!
 
@@ -961,9 +1149,26 @@ type Dataset implements Node {
   Number of experiments for a specific version if version is specified, or for all versions if version is not specified.
   """
   experimentCount(datasetVersionId: ID, includeEphemeral: Boolean = false): Int!
-  experiments(first: Int = 50, last: Int, after: String, before: String, includeEphemeral: Boolean = false, filterCondition: String, filterIds: [ID!]): ExperimentConnection!
+  experiments(
+    first: Int = 50
+    last: Int
+    after: String
+    before: String
+    includeEphemeral: Boolean = false
+    filterCondition: String
+    filterIds: [ID!]
+
+    """
+    When provided, return only the experiments with the given 1-based per-dataset sequence numbers.
+    """
+    sequenceNumbers: [Int!]
+    sort: ExperimentSort
+  ): ExperimentConnection!
+
+  """The experiment tagged as this dataset's baseline, if one is set."""
+  baselineExperiment: Experiment
   experimentJobs(first: Int = 50, last: Int, after: String, before: String): ExperimentJobConnection!
-  experimentAnnotationSummaries: [DatasetExperimentAnnotationSummary!]!
+  experimentAnnotationSummaries(includeEphemeral: Boolean = false): [DatasetExperimentAnnotationSummary!]!
   labels: [DatasetLabel!]!
 
   """Number of evaluators associated with this dataset."""
@@ -1061,6 +1266,7 @@ type DatasetExample implements Node {
   id: ID!
   externalId: String
   createdAt: DateTime!
+  dataset: Dataset!
   revision(datasetVersionId: ID): DatasetExampleRevision!
   span: Span
   experimentRuns(first: Int = 50, last: Int, after: String, before: String, experimentIds: [ID!]): ExperimentRunConnection!
@@ -1086,6 +1292,13 @@ type DatasetExampleEdge {
   node: DatasetExample!
 }
 
+"""A field of a dataset example that a `replace` operation can target."""
+enum DatasetExampleField {
+  INPUT
+  OUTPUT
+  METADATA
+}
+
 input DatasetExampleInput {
   input: JSON!
   output: JSON!
@@ -1094,11 +1307,13 @@ input DatasetExampleInput {
   externalId: String
 }
 
-input DatasetExamplePatch {
-  exampleId: ID!
-  input: JSON
-  output: JSON
-  metadata: JSON
+"""
+One change to a dataset's examples, after JSON Patch (RFC 6902). Exactly one of `add`, `replace`, or `remove` is set.
+"""
+input DatasetExampleOperation @oneOf {
+  add: AddDatasetExampleOperation
+  replace: ReplaceDatasetExampleFieldOperation
+  remove: RemoveDatasetExampleOperation
 }
 
 type DatasetExampleRevision implements ExampleRevision {
@@ -1107,6 +1322,16 @@ type DatasetExampleRevision implements ExampleRevision {
   metadata: JSON!
   revisionKind: RevisionKind!
   createdAt: DateTime!
+}
+
+"""
+The full value of a dataset example. `input`, `output`, and `metadata` must be JSON objects. `externalId` is an optional custom ID; leave it out to have one generated.
+"""
+input DatasetExampleValueInput {
+  input: JSON!
+  output: JSON!
+  metadata: JSON!
+  externalId: String
 }
 
 type DatasetExperimentAnnotationSummary {
@@ -1132,6 +1357,9 @@ type DatasetLabel implements Node {
   name: String!
   description: String
   color: String!
+
+  """The number of datasets that this label is applied to."""
+  usageCount: Int!
 }
 
 """A connection to a list of items."""
@@ -1267,6 +1495,15 @@ type DecryptedSecret {
   value: RedactedString!
 }
 
+input DeleteAgentSessionInput {
+  id: ID!
+}
+
+type DeleteAgentSessionMutationPayload {
+  deletedAgentSessionId: ID!
+  query: Query!
+}
+
 input DeleteAnnotationConfigsInput {
   ids: [ID!]!
 }
@@ -1353,6 +1590,26 @@ type DeleteModelMutationPayload {
   query: Query!
 }
 
+type DeleteProjectAnnotationsByNamePayload {
+  deletedAnnotationCount: Int!
+  query: Query!
+}
+
+input DeleteProjectAnnotationsInput {
+  projectId: ID!
+  annotationName: String!
+
+  """
+  If provided, only annotations whose timestamp falls within this range are deleted. The end of the range is right-exclusive.
+  """
+  timeRange: TimeRange
+
+  """
+  Which timestamp the time range is applied against. Defaults to the annotation's own creation time.
+  """
+  timeRangeField: AnnotationTimeRangeField! = ANNOTATION_CREATED_AT
+}
+
 input DeleteProjectTraceRetentionPolicyInput {
   id: ID!
 }
@@ -1400,6 +1657,13 @@ input DependenciesInput {
 
 type DismissExperimentPayload {
   experiment: Experiment!
+}
+
+input DockerConfigInput {
+  language: Language!
+  envVars: [EnvVarInput!]! = []
+  internetAccess: InternetAccessInput = null
+  dependencies: DependenciesInput = null
 }
 
 type DocumentAnnotation implements Node & Annotation {
@@ -1664,6 +1928,7 @@ type Experiment implements Node {
   datasetVersion: DatasetVersion!
   dataset: Dataset!
   metadata: JSON!
+  isBaseline: Boolean!
   createdAt: DateTime!
   updatedAt: DateTime!
 
@@ -1679,7 +1944,7 @@ type Experiment implements Node {
   Expected number of experiment runs: dataset examples in scope times repetitions.
   """
   expectedRunCount: Int!
-  annotationSummaries: [ExperimentAnnotationSummary!]!
+  annotationSummaries(annotationName: String): [ExperimentAnnotationSummary!]!
   errorRate: Float
   averageRunLatencyMs: Float
   project: Project
@@ -1699,6 +1964,12 @@ type ExperimentAnnotationSummary {
   errorCount: Int!
   scoreCount: Int!
   labelCount: Int!
+  labelFractions: [LabelFraction!]!
+}
+
+enum ExperimentColumn {
+  sequenceNumber
+  createdAt
 }
 
 type ExperimentComparison implements Node {
@@ -2005,9 +2276,49 @@ input ExperimentRunSort {
   dir: SortDir!
 }
 
+"""The sort key and direction for experiment connections"""
+input ExperimentSort {
+  col: ExperimentColumn!
+  dir: SortDir!
+}
+
+type ExperimentTag implements Node {
+  """The Globally Unique ID of this object"""
+  id: ID!
+  experimentId: ID!
+  name: Identifier!
+  description: String
+}
+
 type FailureDetail {
   workItem: ExperimentLogWorkItemId
   errorType: String!
+}
+
+"""
+One bindable term in a filter DSL: its name, value type, gloss, and grouping. Grain-specific resolvers (e.g. Project.sessionFilterVocabulary) serve these as the single source for UI autocomplete, agent discovery, and docs.
+"""
+type FilterVocabularyTerm {
+  """The bindable name exactly as written in a filter expression."""
+  name: String!
+
+  """
+  Value-type hint for the comparand: 'string', 'number', 'datetime', or 'boolean'. 'relation' marks a nullable related row that only supports presence checks with `is None` / `is not None`. Collections carry 'iterable' — they are looped over rather than compared. 'containment' marks a term that only takes `in` / `not in` against a string literal and never `==`.
+  """
+  type: String!
+
+  """Human-readable gloss of what the term means and how it evaluates."""
+  description: String!
+
+  """
+  Presentation/discovery grouping: 'session' (intrinsic column), 'aggregate' (per-session aggregate), 'attribute' (root-span attribute path), 'annotation' (entity annotation access), 'iterable' (a collection a comprehension can loop over), or 'element' (a field of one such collection's elements).
+  """
+  category: String!
+
+  """
+  Name of the iterable term whose elements expose this name, or null when the term binds at the top level. An 'element' term is only writable inside a comprehension over that iterable, qualified by the loop variable — e.g. latency_ms with iterableName 'spans' is written any(s.latency_ms > 1000 for s in spans), never bare.
+  """
+  iterableName: String
 }
 
 type FreeformAnnotationConfig implements Node & AnnotationConfigBase {
@@ -2055,8 +2366,16 @@ type GenerativeModel implements Node & ModelInterface {
   updatedAt: DateTime!
   startTime: DateTime
   tokenPrices: [TokenPrice!]!
+
+  """
+  Total cost for this model. Narrowing by project or time range is only answered on the topModelsByCost and topModelsByToken paths, which precompute the scoped summary; any other caller passing projectId or timeRange gets an error. Unlike costDetailSummaryEntries, this field cannot yet resolve an arbitrary scope.
+  """
   costSummary(projectId: ID, timeRange: TimeRange): SpanCostSummary!
-  costDetailSummaryEntries: [SpanCostDetailSummaryEntry!]!
+
+  """
+  Cost and token counts for this model, broken down by token type. Both arguments are optional filters: projectId limits the breakdown to spans in one project, timeRange to spans that started within it, and omitting both returns the model's usage across all projects and time.
+  """
+  costDetailSummaryEntries(projectId: ID, timeRange: TimeRange): [SpanCostDetailSummaryEntry!]!
   lastUsedAt: DateTime
 }
 
@@ -2180,8 +2499,11 @@ enum GenerativeProviderKey {
   FIREWORKS
   GROQ
   MOONSHOT
+  MINIMAX
   PERPLEXITY
   TOGETHER
+  ZAI
+  META
 }
 
 type GoogleGenAIAuthenticationMethod {
@@ -2328,8 +2650,11 @@ enum ModelProvider {
   FIREWORKS
   GROQ
   MOONSHOT
+  MINIMAX
   PERPLEXITY
   TOGETHER
+  ZAI
+  META
 }
 
 input ModelsInput {
@@ -2338,7 +2663,16 @@ input ModelsInput {
   openaiApiType: OpenAIApiType = null
 }
 
+input MontyConfigInput {
+  language: Language! = PYTHON
+}
+
 type Mutation {
+  createAgentSession(input: CreateAgentSessionInput!): CreateAgentSessionMutationPayload!
+  truncateAgentSession(input: TruncateAgentSessionInput!): TruncateAgentSessionMutationPayload!
+  branchAgentSession(input: BranchAgentSessionInput!): BranchAgentSessionMutationPayload!
+  patchAgentSession(input: PatchAgentSessionInput!): PatchAgentSessionMutationPayload!
+  deleteAgentSession(input: DeleteAgentSessionInput!): DeleteAgentSessionMutationPayload!
   createAnnotationConfig(input: CreateAnnotationConfigInput!): CreateAnnotationConfigPayload!
   updateAnnotationConfig(input: UpdateAnnotationConfigInput!): UpdateAnnotationConfigPayload!
   deleteAnnotationConfigs(input: DeleteAnnotationConfigsInput!): DeleteAnnotationConfigsPayload!
@@ -2391,6 +2725,7 @@ type Mutation {
   dismissExperiment(experimentId: ID!): DismissExperimentPayload!
   reinstateExperiment(experimentId: ID!): ReinstateExperimentPayload!
   patchExperiment(input: PatchExperimentInput!): PatchExperimentPayload!
+  setExperimentBaseline(experimentId: ID!, baseline: Boolean!): SetExperimentBaselinePayload!
   deleteExperiments(input: DeleteExperimentsInput!): ExperimentMutationPayload!
   createGenerativeModelCustomProvider(input: CreateGenerativeModelCustomProviderMutationInput!): CreateGenerativeModelCustomProviderMutationPayload!
   patchGenerativeModelCustomProvider(input: PatchGenerativeModelCustomProviderMutationInput!): PatchGenerativeModelCustomProviderMutationPayload!
@@ -2399,6 +2734,22 @@ type Mutation {
   createModel(input: CreateModelMutationInput!): CreateModelMutationPayload!
   updateModel(input: UpdateModelMutationInput!): UpdateModelMutationPayload!
   deleteModel(input: DeleteModelMutationInput!): DeleteModelMutationPayload!
+  revokeOAuth2Grant(input: RevokeOAuth2GrantInput!): RevokeOAuth2GrantMutationPayload!
+
+  """
+  Delete every span annotation with the given name in a project, optionally restricted to a time range. Admin only when auth is enabled.
+  """
+  deleteProjectSpanAnnotations(input: DeleteProjectAnnotationsInput!): DeleteProjectAnnotationsByNamePayload!
+
+  """
+  Delete every trace annotation with the given name in a project, optionally restricted to a time range. Admin only when auth is enabled.
+  """
+  deleteProjectTraceAnnotations(input: DeleteProjectAnnotationsInput!): DeleteProjectAnnotationsByNamePayload!
+
+  """
+  Delete every session annotation with the given name in a project, optionally restricted to a time range. Admin only when auth is enabled.
+  """
+  deleteProjectSessionAnnotations(input: DeleteProjectAnnotationsInput!): DeleteProjectAnnotationsByNamePayload!
   createProject(input: CreateProjectInput!): ProjectMutationPayload!
   deleteProject(id: ID!): Query!
   clearProject(input: ClearProjectInput!): Query!
@@ -2424,16 +2775,23 @@ type Mutation {
   updateSandboxProvider(input: UpdateSandboxProviderInput!): UpdateSandboxProviderPayload!
   upsertOrDeleteSecrets(input: UpsertOrDeleteSecretsMutationInput!): UpsertOrDeleteSecretsMutationPayload!
   createSpanAnnotations(input: [CreateSpanAnnotationInput!]!): SpanAnnotationMutationPayload!
-  createSpanNote(annotationInput: CreateSpanNoteInput!): SpanAnnotationMutationPayload!
+  createSpanNotes(input: [CreateSpanNoteInput!]!): SpanAnnotationMutationPayload!
   patchSpanAnnotations(input: [PatchAnnotationInput!]!): SpanAnnotationMutationPayload!
+  deleteSpanNotes(input: DeleteAnnotationsInput!): SpanAnnotationMutationPayload!
   deleteSpanAnnotations(input: DeleteAnnotationsInput!): SpanAnnotationMutationPayload!
   setAgentAssistantEnabled(input: SetAgentAssistantEnabledInput!): AgentAssistantEnabled!
+  setAgentGithubEnabled(input: SetAgentGithubEnabledInput!): AgentGithubEnabled!
   setAgentTraceRecording(input: SetAgentTraceRecordingInput!): AgentTraceRecording!
+  setAgentSessionRetention(input: SetAgentSessionRetentionInput!): AgentSessionRetention!
   createProjectSessionAnnotations(input: CreateProjectSessionAnnotationInput!): ProjectSessionAnnotationMutationPayload!
+  createProjectSessionNotes(input: [CreateProjectSessionNoteInput!]!): ProjectSessionAnnotationsMutationPayload!
   updateProjectSessionAnnotations(input: UpdateAnnotationInput!): ProjectSessionAnnotationMutationPayload!
+  deleteProjectSessionNotes(input: DeleteAnnotationsInput!): ProjectSessionAnnotationsMutationPayload!
   deleteProjectSessionAnnotation(id: ID!): ProjectSessionAnnotationMutationPayload!
   createTraceAnnotations(input: [CreateTraceAnnotationInput!]!): TraceAnnotationMutationPayload!
+  createTraceNotes(input: [CreateTraceNoteInput!]!): TraceAnnotationMutationPayload!
   patchTraceAnnotations(input: [PatchAnnotationInput!]!): TraceAnnotationMutationPayload!
+  deleteTraceNotes(input: DeleteAnnotationsInput!): TraceAnnotationMutationPayload!
   deleteTraceAnnotations(input: DeleteAnnotationsInput!): TraceAnnotationMutationPayload!
   deleteTraces(traceIds: [ID!]!): Query!
   transferTracesToProject(traceIds: [ID!]!, projectId: ID!): Query!
@@ -2447,6 +2805,19 @@ type Mutation {
 interface Node {
   """The Globally Unique ID of this object"""
   id: ID!
+}
+
+type OAuth2Grant implements Node {
+  """The Globally Unique ID of this object"""
+  id: ID!
+  user: User!
+  clientName: String!
+  isFirstParty: Boolean!
+  clientId: String!
+  scopes: [String!]!
+  createdAt: DateTime!
+  expiresAt: DateTime
+  lastUsedAt: DateTime
 }
 
 enum OpenAIApiType {
@@ -2532,6 +2903,21 @@ type PageInfo {
   endCursor: String
 }
 
+input PatchAgentSessionInput {
+  id: ID!
+
+  """New title. Omitted leaves the title unchanged."""
+  title: String
+
+  """New model selection. Omitted leaves the model unchanged."""
+  model: AgentModelSelectionInput
+}
+
+type PatchAgentSessionMutationPayload {
+  agentSession: AgentSession!
+  query: Query!
+}
+
 input PatchAnnotationInput {
   annotationId: ID!
   name: String
@@ -2553,15 +2939,14 @@ input PatchCodeEvaluatorInput {
   outputConfigs: [AnnotationConfigInput!]
 }
 
+"""
+Input to the `patchDatasetExamples` mutation. The operations are applied in order and committed together as one new dataset version, or not at all. Later operations see the effect of earlier ones: replacing a field twice keeps the last value, removing an example discards its replacements, and targeting an example after it was removed is an error.
+"""
 input PatchDatasetExamplesInput {
-  patches: [DatasetExamplePatch!]!
+  datasetId: ID!
+  operations: [DatasetExampleOperation!]!
   versionDescription: String
   versionMetadata: JSON
-
-  """
-  When provided, every patched example must belong to this dataset or the whole mutation is rejected — lets callers scope the write to the dataset they believe they are editing.
-  """
-  datasetId: ID
 }
 
 input PatchDatasetInput {
@@ -2674,22 +3059,70 @@ type Project implements Node {
 
   """Whether the project has any trace data."""
   hasTraces: Boolean!
+
+  """
+  Number of spans in the project. sessionFilterCondition restricts the result to the sessions matching a session filter expression (see sessionFilterVocabulary). It is an expression, not a substring of the session's input/output.
+  """
   recordCount(timeRange: TimeRange, filterCondition: String, sessionFilterCondition: String): Int!
+
+  """
+  Number of traces in the project. sessionFilterCondition restricts the result to the sessions matching a session filter expression (see sessionFilterVocabulary). It is an expression, not a substring of the session's input/output.
+  """
   traceCount(timeRange: TimeRange, filterCondition: String, sessionFilterCondition: String): Int!
   tokenCountTotal(timeRange: TimeRange, filterCondition: String): Float!
   tokenCountPrompt(timeRange: TimeRange, filterCondition: String): Float!
   tokenCountCompletion(timeRange: TimeRange, filterCondition: String): Float!
+
+  """
+  Token cost totals across the project's spans. sessionFilterCondition restricts the result to the sessions matching a session filter expression (see sessionFilterVocabulary). It is an expression, not a substring of the session's input/output.
+  """
   costSummary(timeRange: TimeRange, filterCondition: String, sessionFilterCondition: String): SpanCostSummary!
+
+  """
+  Quantile (e.g. p50, p99) of trace latency in milliseconds. sessionFilterCondition restricts the result to the sessions matching a session filter expression (see sessionFilterVocabulary). It is an expression, not a substring of the session's input/output.
+  """
   latencyMsQuantile(probability: Float!, timeRange: TimeRange, filterCondition: String, sessionFilterCondition: String): Float
+
+  """
+  Quantile (e.g. p50, p99) of span latency in milliseconds. sessionFilterCondition restricts the result to the sessions matching a session filter expression (see sessionFilterVocabulary). It is an expression, not a substring of the session's input/output.
+  """
   spanLatencyMsQuantile(probability: Float!, timeRange: TimeRange, filterCondition: String, sessionFilterCondition: String): Float
   trace(traceId: ID!): Trace
-  spans(timeRange: TimeRange, first: Int!, last: Int, after: String, before: String, sort: SpanSort, rootSpansOnly: Boolean, filterCondition: String, orphanSpanAsRootSpan: Boolean = true): SpanConnection!
-  sessions(timeRange: TimeRange, first: Int = 30, after: String, sort: ProjectSessionSort, filterIoSubstring: String, sessionId: String): ProjectSessionConnection!
+
+  """
+  Spans in the project. filterCondition is a span filter expression: a Python boolean expression over span fields (span_kind, status_code, latency_ms, parent_id, attributes, annotations[...], ...), not a substring of the span's input/output. Scope to root spans with `parent_id is None`, or `parent_span is None` to also count orphan spans whose parent was never received. traceFilterCondition is a trace filter expression (see traceFilterVocabulary) that keeps the spans of matching traces; the two arguments compose.
+  """
+  spans(first: Int!, timeRange: TimeRange, last: Int, after: String, before: String, sort: SpanSort, filterCondition: String, traceFilterCondition: String): SpanConnection!
+
+  """
+  Sessions in the project. The time range filter uses interval-overlap semantics: a session is included iff [startTime, endTime] intersects [timeRange.start, timeRange.end), i.e. the session had activity inside the window. Long-running sessions therefore appear in every window they overlap. sessionFilterCondition is a session filter expression (see sessionFilterVocabulary).
+  """
+  sessions(first: Int!, timeRange: TimeRange, after: String, sort: ProjectSessionSort, sessionFilterCondition: String): ProjectSessionConnection!
+
+  """
+  Number of sessions in the project, optionally filtered by a time range or a session filter expression.
+  """
+  sessionCount(timeRange: TimeRange, sessionFilterCondition: String): Int!
+
+  """
+  Average session duration in milliseconds, i.e. the mean of end time minus start time across sessions, optionally filtered by a time range or a session filter expression (see sessionFilterVocabulary).
+  """
+  averageSessionDurationMs(timeRange: TimeRange, sessionFilterCondition: String): Float
+
+  """
+  Average number of traces per session, optionally filtered by a time range or a session filter expression (see sessionFilterVocabulary).
+  """
+  averageTracesPerSession(timeRange: TimeRange, sessionFilterCondition: String): Float
+
+  """
+  Quantile (e.g. p50, p99) of session duration in milliseconds, i.e. end time minus start time, optionally filtered by a time range or a session filter expression (see sessionFilterVocabulary).
+  """
+  sessionDurationMsQuantile(probability: Float!, timeRange: TimeRange, sessionFilterCondition: String): Float
 
   """
   Names of all available annotations for traces. (The list contains no duplicates.)
   """
-  traceAnnotationsNames: [String!]!
+  traceAnnotationNames: [String!]!
 
   """
   Names of all available annotations for spans. (The list contains no duplicates.)
@@ -2701,14 +3134,92 @@ type Project implements Node {
   """
   sessionAnnotationNames: [String!]!
 
+  """
+  Names of span annotations with a score or label in the requested time range.
+  """
+  spanAnnotationMetricNames(timeRange: TimeRange!): [String!]!
+
+  """
+  Names of trace annotations with a score or label in the requested time range.
+  """
+  traceAnnotationMetricNames(timeRange: TimeRange!): [String!]!
+
+  """
+  Names of session annotations with a score or label in the requested time range.
+  """
+  sessionAnnotationMetricNames(timeRange: TimeRange!): [String!]!
+
+  """
+  Span annotation names along with the number of span annotations that have been added for each name in this project.
+  """
+  spanAnnotationNameCounts: [AnnotationNameCount!]!
+
+  """
+  Trace annotation names along with the number of trace annotations that have been added for each name in this project.
+  """
+  traceAnnotationNameCounts: [AnnotationNameCount!]!
+
+  """
+  Session annotation names along with the number of session annotations that have been added for each name in this project.
+  """
+  sessionAnnotationNameCounts: [AnnotationNameCount!]!
+
   """Names of available document evaluations."""
   documentEvaluationNames(spanId: ID): [String!]!
+
+  """
+  Summary (score and label fractions) of a trace annotation across the project's traces. sessionFilterCondition restricts the result to the sessions matching a session filter expression (see sessionFilterVocabulary). It is an expression, not a substring of the session's input/output.
+  """
   traceAnnotationSummary(annotationName: String!, filterCondition: String, sessionFilterCondition: String, timeRange: TimeRange): AnnotationSummary
+
+  """
+  Summary (score and label fractions) of a span annotation across the project's spans. sessionFilterCondition restricts the result to the sessions matching a session filter expression (see sessionFilterVocabulary). It is an expression, not a substring of the session's input/output.
+  """
   spanAnnotationSummary(annotationName: String!, timeRange: TimeRange, filterCondition: String, sessionFilterCondition: String): AnnotationSummary
+
+  """
+  Summary (score and label fractions) of a session annotation across the project's sessions, optionally filtered by a time range or a session filter expression (see sessionFilterVocabulary).
+  """
+  sessionAnnotationSummary(annotationName: String!, timeRange: TimeRange, sessionFilterCondition: String): AnnotationSummary
   documentEvaluationSummary(evaluationName: String!, timeRange: TimeRange, filterCondition: String): DocumentEvaluationSummary
   streamingLastUpdatedAt: DateTime
   validateSpanFilterCondition(condition: String!): ValidationResult!
-  annotationConfigs(first: Int = 50, last: Int = null, after: String = null, before: String = null): AnnotationConfigConnection!
+
+  """
+  How a span filter condition relates to root-span scoping, so clients need not parse the DSL. Structural only; use `validateSpanFilterCondition` to check validity.
+  """
+  analyzeSpanFilterCondition(condition: String!): SpanFilterConditionAnalysis!
+
+  """
+  Validate a session filter expression without executing it. A condition that fails to compile returns isValid=false with an errorMessage; a condition that compiles but references names not observed in this project (e.g. an annotation name) returns isValid=true with advisory warnings.
+  """
+  validateSessionFilterCondition(condition: String!): ValidationResult!
+
+  """
+  Validate a trace filter expression without executing it. A condition that fails to compile returns isValid=false with an errorMessage; a condition that compiles but references annotation names not observed in this project returns isValid=true with advisory warnings.
+  """
+  validateTraceFilterCondition(condition: String!): ValidationResult!
+
+  """
+  The bindable terms of the session filter expression language for this project, for autocomplete, agent discovery, and docs. Static terms derive from the filter compiler's own bindings so they cannot drift from what compiles; observed per-project names (session annotations, root-span attribute paths) are folded in. Observed names come from the project's 1000 most recently started sessions; root-span attributes are sampled newest-first within that window up to a 2 MiB scan budget. This is a discovery aid rather than a complete list: a name that only older sessions carry drops out of the suggestions once 1000 newer sessions exist, and still filters correctly when typed by hand.
+  """
+  sessionFilterVocabulary: [FilterVocabularyTerm!]!
+
+  """
+  The bindable terms of the trace filter expression language for this project. Static terms derive from the compiler's bindings; observed trace annotation names and displayed-root attribute paths come from the 1000 most recently started traces within the optional time range. Root attributes are sampled newest-first within that window up to a 2 MiB scan budget.
+  """
+  traceFilterVocabulary(timeRange: TimeRange): [FilterVocabularyTerm!]!
+  annotationConfigs(
+    first: Int = 50
+    last: Int = null
+    after: String = null
+    before: String = null
+
+    """
+    When provided, return only annotation configs whose name exactly matches one of the given names.
+    """
+    names: [String!]
+  ): AnnotationConfigConnection!
   traceRetentionPolicy: ProjectTraceRetentionPolicy!
   createdAt: DateTime!
   updatedAt: DateTime!
@@ -2721,6 +3232,9 @@ type Project implements Node {
   spanAnnotationScoreTimeSeries(timeRange: TimeRange!, timeBinConfig: TimeBinConfig): AnnotationScoreTimeSeries!
   traceAnnotationScoreTimeSeries(timeRange: TimeRange!, timeBinConfig: TimeBinConfig): AnnotationScoreTimeSeries!
   sessionAnnotationScoreTimeSeries(timeRange: TimeRange!, timeBinConfig: TimeBinConfig): AnnotationScoreTimeSeries!
+  spanAnnotationMetricsTimeSeries(timeRange: TimeRange!, timeBinConfig: TimeBinConfig, annotationName: String): AnnotationMetricsTimeSeries!
+  traceAnnotationMetricsTimeSeries(timeRange: TimeRange!, timeBinConfig: TimeBinConfig, annotationName: String): AnnotationMetricsTimeSeries!
+  sessionAnnotationMetricsTimeSeries(timeRange: TimeRange!, timeBinConfig: TimeBinConfig, annotationName: String): AnnotationMetricsTimeSeries!
   topModelsByCost(timeRange: TimeRange!): [GenerativeModel!]!
   topModelsByTokenCount(timeRange: TimeRange!): [GenerativeModel!]!
 }
@@ -2774,6 +3288,11 @@ type ProjectSession implements Node {
   numTracesWithError: Int!
   firstInput: SpanIOValue
   lastOutput: SpanIOValue
+
+  """
+  The first non-null "user.id" span attribute in the session, identifying the end user of the traced application.
+  """
+  userId: String
   tokenUsage: TokenUsage!
   traces(first: Int!, last: Int, after: String, before: String): TraceConnection!
   traceLatencyMsQuantile(probability: Float!): Float
@@ -2827,10 +3346,10 @@ type ProjectSessionAnnotation implements Node & Annotation {
   """The identifier of the annotation."""
   identifier: String!
 
-  """The date and time the annotation was created."""
+  """The date and time when the annotation was created."""
   createdAt: DateTime!
 
-  """The date and time the annotation was last updated."""
+  """The date and time when the annotation was last updated."""
   updatedAt: DateTime!
 
   """The user that produced the annotation."""
@@ -2845,6 +3364,11 @@ type ProjectSessionAnnotation implements Node & Annotation {
 
 type ProjectSessionAnnotationMutationPayload {
   projectSessionAnnotation: ProjectSessionAnnotation!
+  query: Query!
+}
+
+type ProjectSessionAnnotationsMutationPayload {
+  projectSessionAnnotations: [ProjectSessionAnnotation!]!
   query: Query!
 }
 
@@ -2872,6 +3396,14 @@ type ProjectSessionEdge {
 
   """The item at the end of the edge"""
   node: ProjectSession!
+}
+
+input ProjectSessionReferenceInput @oneOf {
+  """The session's Phoenix node ID."""
+  id: ID
+
+  """The raw session.id value supplied by the application, matched exactly."""
+  sessionId: String
 }
 
 """The sort key and direction for ProjectSession connections."""
@@ -2946,7 +3478,18 @@ type Prompt implements Node {
   description: String
   metadata: JSON!
   createdAt: DateTime!
+
+  """
+  The user that created the prompt, i.e. the author of its first version.
+  """
+  createdBy: User
+
+  """
+  The user that last updated the prompt, i.e. the author of its latest version.
+  """
+  updatedBy: User
   version(versionId: ID = null, tagName: Identifier = null): PromptVersion!
+  versionCount: Int!
   versionTags: [PromptVersionTag!]!
   promptVersions(first: Int = 50, last: Int, after: String, before: String): PromptVersionConnection!
   sourcePrompt: Prompt
@@ -3115,6 +3658,9 @@ type PromptLabel implements Node {
   name: String!
   description: String
   color: String
+
+  """The number of prompts that this label is applied to."""
+  usageCount: Int!
 }
 
 type PromptLabelAssociationMutationPayload {
@@ -3393,6 +3939,7 @@ type Query {
   users(first: Int = 50, last: Int, after: String, before: String): UserConnection!
   userRoles: [UserRole!]!
   userApiKeys: [UserApiKey!]!
+  oauth2Grants: [OAuth2Grant!]!
   systemApiKeys: [SystemApiKey!]!
   projects(first: Int = 50, last: Int, after: String, before: String, sort: ProjectSort, filter: ProjectFilter): ProjectConnection!
   projectsLastUpdatedAt: DateTime
@@ -3404,6 +3951,11 @@ type Query {
   node(id: ID!): Node!
   viewer: User
   prompts(first: Int = 50, last: Int, after: String, before: String, filter: PromptFilter, labelIds: [ID!]): PromptConnection!
+
+  """
+  Search top-level resources (projects, datasets, experiments, and prompts) by name or description.
+  """
+  searchResources(query: String!, limitPerType: Int! = 5): [SearchResult!]!
   promptLabels(first: Int = 50, last: Int, after: String, before: String): PromptLabelConnection!
   datasetLabels(
     first: Int = 50
@@ -3440,10 +3992,13 @@ type Query {
   dbStorageCapacityBytes: Float
   dbTableStats: [DbTableStats!]!
   serverStatus: ServerStatus!
-  agentsConfig: AgentsConfig!
 
-  """The assistant skills available given the supplied UI context."""
-  availableAgentSkills(input: AvailableAgentSkillsInput): [AgentSkill!]!
+  """
+  Persisted assistant chat sessions, most recently active first. By default, users see their own sessions. Admins can pass viewerOnly: false to see all sessions. When authentication is disabled, all sessions are returned.
+  """
+  agentSessions(first: Int = 20, after: String, viewerOnly: Boolean! = true): AgentSessionConnection!
+  agentsConfig: AgentsConfig!
+  availableAgentSkills: [AgentSkill!]!
   validateRegularExpression(regex: String!): ValidationResult!
   getSpanByOtelId(spanId: String!): Span
   getTraceByOtelId(traceId: String!): Trace
@@ -3478,6 +4033,20 @@ type RemoveAnnotationConfigFromProjectPayload {
   project: Project!
 }
 
+"""Removes an existing example from the dataset."""
+input RemoveDatasetExampleOperation {
+  exampleId: ID!
+}
+
+"""
+Replaces one field of an existing example with `value`, a JSON object. Fields the operation list never names carry over from the example's latest revision.
+"""
+input ReplaceDatasetExampleFieldOperation {
+  exampleId: ID!
+  field: DatasetExampleField!
+  value: JSON!
+}
+
 union ResolvedSecret = DecryptedSecret | UnparsableSecret
 
 type ResumeExperimentPayload {
@@ -3496,6 +4065,15 @@ enum RevisionKind {
   DELETE
 }
 
+input RevokeOAuth2GrantInput {
+  id: ID!
+}
+
+type RevokeOAuth2GrantMutationPayload {
+  grantId: ID!
+  query: Query!
+}
+
 type SandboxBackendInfo {
   backendType: SandboxBackendType!
   displayName: String!
@@ -3507,6 +4085,8 @@ type SandboxBackendInfo {
   supportsEnvVars: Boolean!
   internetAccess: InternetAccessMode!
   supportsDependencies: Boolean!
+  languageDialect: SandboxLanguageDialect!
+  runtimeNotes: String!
   credentialSpecs: [SandboxProviderCredentialSpec!]!
 }
 
@@ -3525,6 +4105,8 @@ enum SandboxBackendType {
   VERCEL
   DENO
   MODAL
+  MONTY
+  DOCKER
 }
 
 type SandboxConfig implements Node {
@@ -3572,6 +4154,8 @@ input SandboxConfigVariantInput @oneOf {
   vercel: VercelConfigInput
   wasm: WASMConfigInput
   modal: ModalConfigInput
+  monty: MontyConfigInput
+  docker: DockerConfigInput
 }
 
 """
@@ -3587,6 +4171,11 @@ input SandboxDeploymentVariantInput @oneOf {
 enum SandboxHostingType {
   LOCAL
   HOSTED
+}
+
+enum SandboxLanguageDialect {
+  FULL
+  RESTRICTED
 }
 
 type SandboxProvider implements Node {
@@ -3611,6 +4200,11 @@ type SandboxProviderCredentialSpec {
   description: String!
   isRequired: Boolean!
 }
+
+"""
+An entity returned by global search. One of the searchable resource types: Project, Dataset, Experiment, or Prompt.
+"""
+union SearchResult = Project | Dataset | Experiment | Prompt
 
 type Secret implements Node {
   """The Globally Unique ID of this object"""
@@ -3657,6 +4251,22 @@ input SetAgentAssistantEnabledInput {
   enabled: Boolean!
 }
 
+input SetAgentGithubEnabledInput {
+  enabled: Boolean!
+}
+
+input SetAgentSessionRetentionInput {
+  """
+  Delete persisted sessions idle longer than this many days. Omit to leave unchanged; set null to disable idle-based deletion.
+  """
+  maxIdleDays: Int
+
+  """
+  Keep only the newest N persisted sessions per user. Omit to leave unchanged; set null to disable the per-user count limit.
+  """
+  maxCountPerUser: Int
+}
+
 input SetAgentTraceRecordingInput {
   allowLocalTraces: Boolean!
   allowRemoteExport: Boolean!
@@ -3695,6 +4305,12 @@ input SetDatasetLabelsInput {
 type SetDatasetLabelsMutationPayload {
   query: Query!
   dataset: Dataset!
+}
+
+type SetExperimentBaselinePayload {
+  dataset: Dataset!
+  experiment: Experiment!
+  previousBaselineExperiment: Experiment
 }
 
 input SetPromptLabelsInput {
@@ -3745,6 +4361,11 @@ type Span implements Node {
 
   """Metadata as a JSON string"""
   metadata: String
+
+  """
+  The "user.id" attribute of the span, identifying the end user of the traced application.
+  """
+  userId: String
   numDocuments: Int
 
   """
@@ -3834,6 +4455,9 @@ type Span implements Node {
   containedInDataset: Boolean!
   costSummary: SpanCostSummary
   costDetailSummaryEntries: [SpanCostDetailSummaryEntry!]!
+
+  """Cost details aggregated from this span and all descendant spans"""
+  cumulativeCostDetailSummaryEntries: [SpanCostDetailSummaryEntry!]!
 }
 
 type SpanAnnotation implements Node & Annotation {
@@ -3980,6 +4604,13 @@ type SpanEvent {
   attributes: JSON!
 }
 
+type SpanFilterConditionAnalysis {
+  """
+  Whether a root predicate (`parent_span is None` or `parent_id is None`) binds every row the condition can match. `true` is a guarantee; `false` means not established, not that non-root spans are admitted.
+  """
+  selectsRootSpansOnly: Boolean!
+}
+
 type SpanIOValue {
   mimeType: MimeType!
 
@@ -3999,12 +4630,21 @@ enum SpanKind {
   reranker
   evaluator
   guardrail
+  decision
   unknown
 }
 
 type SpanKindCount {
   spanKind: SpanKind!
   count: Int!
+}
+
+input SpanReferenceInput @oneOf {
+  """The span's Phoenix node ID."""
+  id: ID
+
+  """The span's OpenTelemetry span ID, matched exactly."""
+  otelId: String
 }
 
 """
@@ -4205,6 +4845,11 @@ type Trace implements Node {
   projectSessionId: ID
   session: ProjectSession
   rootSpan: Span
+
+  """
+  The first non-null "user.id" span attribute in the trace, identifying the end user of the traced application.
+  """
+  userId: String
   numSpans: Int!
 
   """
@@ -4219,7 +4864,11 @@ type Trace implements Node {
   Breakdown of errored-span exception types under this trace. Each `exception` event on an errored span contributes a count; errored spans that carry no `exception` event contribute to the `null` bucket.
   """
   errorsByType: [SpanErrorTypeCount!]!
-  spans(first: Int!, last: Int, after: String, before: String, rootSpansOnly: Boolean, orphanSpanAsRootSpan: Boolean = true, filterCondition: String): SpanConnection!
+
+  """
+  Spans in the trace, newest first. filterCondition is a span filter expression: a Python boolean expression over span fields, not a substring of the span's input/output. Use `rootSpan` for the trace's representative root span.
+  """
+  spans(first: Int!, last: Int, after: String, before: String, filterCondition: String): SpanConnection!
 
   """Annotations associated with the trace."""
   traceAnnotations(sort: TraceAnnotationSort, filter: AnnotationFilter = null): [TraceAnnotation!]!
@@ -4339,6 +4988,14 @@ type TraceLatencyPercentileTimeSeries {
   data: [TraceLatencyMsPercentileTimeSeriesDataPoint!]!
 }
 
+input TraceReferenceInput @oneOf {
+  """The trace's Phoenix node ID."""
+  id: ID
+
+  """The trace's OpenTelemetry trace ID, matched exactly."""
+  otelId: String
+}
+
 union TraceRetentionRule = TraceRetentionRuleMaxDays | TraceRetentionRuleMaxCount | TraceRetentionRuleMaxDaysOrCount
 
 type TraceRetentionRuleMaxCount {
@@ -4383,6 +5040,20 @@ type TraceTokenCountTimeSeriesDataPoint {
   completionTokenCountDetails: [TraceTokenCountDetailsTimeSeriesEntry!]!
 }
 
+input TruncateAgentSessionInput {
+  id: ID!
+
+  """
+  The transcript message (UIMessage id) to rewind at. A user message is removed along with everything after it; an assistant message is kept and everything after it is removed.
+  """
+  messageId: String!
+}
+
+type TruncateAgentSessionMutationPayload {
+  agentSession: AgentSession!
+  query: Query!
+}
+
 type UnparsableConfig {
   parseError: String!
 }
@@ -4409,12 +5080,12 @@ type UpdateAnnotationConfigPayload {
 input UpdateAnnotationInput {
   id: ID!
   name: String!
-  annotatorKind: AnnotatorKind! = HUMAN
+  annotatorKind: AnnotatorKind!
   label: String = null
   score: Float = null
   explanation: String = null
   metadata: JSON!
-  source: AnnotationSource! = APP
+  source: AnnotationSource!
 }
 
 input UpdateDatasetBuiltinEvaluatorInput {
@@ -4509,6 +5180,9 @@ type User implements Node {
   authMethod: AuthMethod!
   role: UserRole!
   apiKeys: [UserApiKey!]!
+  oauth2Grants: [OAuth2Grant!]!
+  apiKeyCount: Int!
+  oauth2GrantCount: Int!
   isManagementUser: Boolean!
 }
 
@@ -4567,6 +5241,7 @@ enum UserRoleInput {
 type ValidationResult {
   isValid: Boolean!
   errorMessage: String
+  warnings: [String!]!
 }
 
 input VercelConfigInput {

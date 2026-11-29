@@ -2007,7 +2007,6 @@ export function mount(container, opts = {}) {
       first: PAGE_SIZE,
       after: after || null,
       filter: null,
-      rootOnly: false,
       sort: { col: "startTime", dir: "asc" },
       timeRange: Object.keys(timeRange).length ? timeRange : null,
     });
@@ -2291,7 +2290,6 @@ export function mount(container, opts = {}) {
         first: Math.min(PAGE_SIZE, ANCESTOR_BATCH),
         after: null,
         filter,
-        rootOnly: false,
         sort: null,
         timeRange: null,
       },

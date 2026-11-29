@@ -8,7 +8,8 @@
 //   - the GraphQL client + embed-cookie mint (mint before the first query,
 //     re-mint once on a 401) — one module-level session shared by both views,
 //   - the span-page / projects / trace GraphQL documents (schema-validated
-//     against Phoenix 17.7.0 in the tests),
+//     against the vendored Phoenix schema in the tests, and against the
+//     installed Phoenix wherever one is importable),
 //   - the emitter span-attribute contract (the exact keys tracing.py / hook.py
 //     stamp) and the pure read-model helpers that decode it (agent / worker /
 //     session identity, the span-filter DSL builders, formatting).
@@ -146,7 +147,7 @@ export async function gql(query, variables, opts) {
   return (payload && payload.data) || {};
 }
 
-// ── GraphQL documents (schema-validated against Phoenix 17.7.0) ──
+// ── GraphQL documents (schema-validated against Phoenix 20.23.0) ──
 
 // Fleet/project list: the Phoenix projects (spans routed by the
 // `openinference.project.name` Resource attribute) with trace counts +
@@ -161,15 +162,16 @@ export const PROJECTS_QUERY = `
 // One page of recency-ordered spans, optionally windowed by `$timeRange`
 // (the Timeline's live/history paging) and/or filtered with Phoenix's
 // span-filter DSL (the Navigator's per-level drills — distinct-ness
-// aggregated client-side). `$rootOnly` is per-caller: Navigator's
-// Agents/Turns read roots; the Subagent/Session drills and the whole Timeline
-// read all spans. Phoenix (17.7.0) exposes `node(id:)` as plain `ID!` — it has
-// no `GlobalID` scalar; the documents here are schema-validated in the tests.
+// aggregated client-side). Root scope is per-caller and travels IN `$filter`
+// (see `spanPageFilter` below): Navigator's Agents/Turns read roots; the
+// Subagent/Session drills and the whole Timeline read all spans. Phoenix
+// exposes `node(id:)` as plain `ID!` — it has no `GlobalID` scalar; the
+// documents here are schema-validated in the tests.
 export const SPAN_PAGE_QUERY = `
-  query NavigatorSpanPage($projectId: ID!, $first: Int!, $after: String, $filter: String, $rootOnly: Boolean!, $sort: SpanSort, $timeRange: TimeRange) {
+  query NavigatorSpanPage($projectId: ID!, $first: Int!, $after: String, $filter: String, $sort: SpanSort, $timeRange: TimeRange) {
     node(id: $projectId) {
       ... on Project {
-        spans(first: $first, after: $after, filterCondition: $filter, rootSpansOnly: $rootOnly, sort: $sort, timeRange: $timeRange) {
+        spans(first: $first, after: $after, filterCondition: $filter, sort: $sort, timeRange: $timeRange) {
           pageInfo { hasNextPage endCursor }
           edges {
             node {
@@ -181,6 +183,24 @@ export const SPAN_PAGE_QUERY = `
       }
     }
   }`;
+
+// Root spans, in the span-filter DSL. Phoenix 20 removed
+// `Project.spans(rootSpansOnly:)`, and a document that still names it fails
+// validation outright, whatever the variable's value (#122). The root
+// restriction now lives in the filter. `parent_span is None` is Phoenix's
+// ORPHAN-AWARE root: no parent pointer, OR a pointer to a span the store does
+// not have. That is the set 17.7's `rootSpansOnly` returned under its default
+// `orphanSpanAsRootSpan: true`. The strict `parent_id is None` would hide every
+// run whose parent span was never exported.
+export const ROOT_SPAN_CONDITION = "parent_span is None";
+
+// The `filterCondition` of one span page: `filter` unchanged, or, for a
+// root-only page, conjoined with ROOT_SPAN_CONDITION. The one place a page's
+// root scope is expressed; callers never build it themselves.
+export function spanPageFilter(filter, { rootOnly = false } = {}) {
+  if (!rootOnly) return filter || null;
+  return filter ? `(${filter}) and ${ROOT_SPAN_CONDITION}` : ROOT_SPAN_CONDITION;
+}
 
 // Events level: the full span tree of one turn (= one trace).
 export const TRACE_SPANS_QUERY = `
@@ -236,7 +256,7 @@ export function getAttr(attrs, key) {
 
 // Phoenix span-filter DSL building blocks (Python-expression syntax). Phoenix
 // stores dotted OTel attribute keys NESTED (see getAttr above) and the filter
-// DSL matches only nested subscripts — verified live on 17.7.0, a flat
+// DSL matches only nested subscripts — verified live on 17.7.0 and 20.23.0, a flat
 // `attributes["kestrel.agent_name"]` ref silently matches nothing (#50) — so
 // each dot segment becomes its own subscript (`kestrel.agent_name` →
 // `attributes["kestrel"]["agent_name"]`); dotless keys are unchanged.
@@ -285,7 +305,7 @@ export function workerFilter(agentName, worker) {
 //
 // `span_id` is a first-class name in the filter DSL and the list form is real
 // membership (not the substring `in` that `agentFilter` relies on): verified live
-// against Phoenix 17.7.0 — `span_id in ['…','…']` returns exactly those spans and
+// against Phoenix 17.7.0 and 20.23.0 — `span_id in ['…','…']` returns exactly those spans and
 // silently returns nothing for ids it does not have. Span ids are OTel hex, so
 // anything else is dropped rather than interpolated into the DSL. Returns null
 // when no id survives, so the caller can skip the request entirely.
@@ -294,8 +314,8 @@ export function spanIdFilter(spanIds) {
 }
 
 // The direct CHILDREN of the given spans, exactly and window-free — the same
-// membership form on `parent_id` (verified live against Phoenix 17.7.0, alone
-// and `and`-combined with further conditions).
+// membership form on `parent_id` (verified live against Phoenix 17.7.0 and
+// 20.23.0, alone and `and`-combined with further conditions).
 export function parentIdFilter(spanIds) {
   return exactIdFilter("parent_id", spanIds);
 }

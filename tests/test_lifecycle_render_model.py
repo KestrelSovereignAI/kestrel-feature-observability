@@ -843,7 +843,7 @@ globalThis.fetch = async (_url, options) => {
     const f = variables.filter || "";
     const summaries = summariesByParent(spans, f);
     if (summaries) data = edges(summaries);
-    else if (variables.rootOnly) data = edges(spans.filter((s) => !s.parentId));
+    else if (/\bparent_span is None\b/.test(f)) data = edges(spans.filter((s) => !s.parentId));
     else data = edges(spans);
   } else throw new Error("unexpected GraphQL operation");
   return { status: 200, ok: true, json: async () => ({ data }) };
@@ -1135,7 +1135,7 @@ globalThis.fetch = async (_url, options) => {
       if (summariesFail) return { status: 500, ok: false, json: async () => ({ errors: [{ message: "summary read failed" }] }) };
       summaryReads.push((f.match(/'[0-9a-f]+'/g) || []).length);
       data = paged(summaries, variables);
-    } else if (variables.rootOnly) data = paged(spans.filter((s) => !s.parentId), variables);
+    } else if (/\bparent_span is None\b/.test(f)) data = paged(spans.filter((s) => !s.parentId), variables);
     else data = paged(spans, variables);
   } else throw new Error("unexpected GraphQL operation");
   return { status: 200, ok: true, json: async () => ({ data }) };

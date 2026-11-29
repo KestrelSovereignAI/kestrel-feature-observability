@@ -350,7 +350,7 @@ globalThis.fetch = async (_url, options) => {
   } else {
     const summaries = summariesByParent(spans, variables.filter || "");
     if (summaries) data = edges(summaries);
-    else if (variables.rootOnly) data = edges(spans.filter((s) => !s.parentId));
+    else if (/\bparent_span is None\b/.test(variables.filter || "")) data = edges(spans.filter((s) => !s.parentId));
     else data = edges(spans);
   }
   return { status: 200, ok: true, json: async () => ({ data }) };

@@ -74,6 +74,7 @@ import {
   gql,
   PROJECTS_QUERY,
   SPAN_PAGE_QUERY,
+  spanPageFilter,
   TRACE_SPANS_QUERY,
   escapeHtml,
   parseAttributes,
@@ -390,16 +391,15 @@ export function mount(container, opts = {}) {
 
   // One page of recency-ordered spans for `node` (its project), through
   // Phoenix's span-filter DSL. `rootOnly` is per-level (Agents/Turns read
-  // roots; Subagent/Session drills read all spans). `mode === "more"`
-  // continues from the cursor; "refresh" (live-follow) re-reads the first
-  // page without touching pagination.
+  // roots; Subagent/Session drills read all spans) and is folded into the
+  // filter by `spanPageFilter`. `mode === "more"` continues from the cursor;
+  // "refresh" (live-follow) re-reads the first page without touching pagination.
   async function fetchSpanPage(node, { filter = null, mode, rootOnly, dir = "desc" }) {
     const data = await gql(SPAN_PAGE_QUERY, {
       projectId: node.data.projectId,
       first: PAGE_SIZE,
       after: mode === "more" ? node.cursor : null,
-      filter,
-      rootOnly: Boolean(rootOnly),
+      filter: spanPageFilter(filter, { rootOnly: Boolean(rootOnly) }),
       sort: { col: "startTime", dir },
     });
     const conn = data.node && data.node.spans;
@@ -655,7 +655,6 @@ export function mount(container, opts = {}) {
           first: OUTCOME_BATCH,
           after,
           filter,
-          rootOnly: false,
           sort: { col: "startTime", dir: "asc" },
         });
         const conn = data.node && data.node.spans;

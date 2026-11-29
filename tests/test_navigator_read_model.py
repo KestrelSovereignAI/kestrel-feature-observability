@@ -5,10 +5,13 @@ boundaries, so both are pinned here against real artifacts:
 
 - **The Phoenix GraphQL schema.** Every document ``navigator.js`` (and the
   embed's deep-link lookup in ``observability.js``) sends is validated against
-  the vendored ``arize-phoenix`` 17.7.0 schema — the version the host
-  supervises and the embed curation pins. Phoenix exposes ``node(id: ID!)``;
-  there is no ``GlobalID`` scalar, so declaring one fails GraphQL validation
-  before any resolver runs (the first cut's P1).
+  the vendored ``arize-phoenix`` schema (20.23.0, the version the host
+  supervises), and, wherever ``phoenix`` is importable, against the INSTALLED
+  Phoenix's own schema. Phoenix exposes ``node(id: ID!)``; there is no
+  ``GlobalID`` scalar, so declaring one fails GraphQL validation before any
+  resolver runs (the first cut's P1). The vendored file alone was not enough:
+  pinned at 17.7.0, it kept passing a ``rootSpansOnly`` argument Phoenix 20
+  had removed, while every live span page failed (#122).
 
 - **The producer span shape.** A fixture modeled on an actual Talon run trace
   (root: ``kestrel.agent_name == "talon"`` + ``kestrel.run_id``; the worker
@@ -35,7 +38,8 @@ STATIC = (
     / "fleet"
     / "static"
 )
-PHOENIX_SCHEMA = FIXTURES / "phoenix_schema_17.7.0.graphql"
+PHOENIX_SCHEMA_VERSION = "20.23.0"
+PHOENIX_SCHEMA = FIXTURES / f"phoenix_schema_{PHOENIX_SCHEMA_VERSION}.graphql"
 
 NODE = shutil.which("node")
 
@@ -93,7 +97,7 @@ def test_all_expected_documents_are_extracted():
 
 
 def test_graphql_documents_validate_against_phoenix_schema():
-    """Full GraphQL validation of every document against Phoenix 17.7.0.
+    """Full GraphQL validation of every document against the vendored schema.
 
     Catches unknown types (``GlobalID``), unknown fields/arguments, and
     variable-type mismatches — the class of defect a source-string test can
@@ -106,13 +110,13 @@ def test_graphql_documents_validate_against_phoenix_schema():
     for doc in _graphql_documents():
         errors = graphql.validate(schema, graphql.parse(doc))
         assert not errors, (
-            f"invalid against Phoenix 17.7.0: {[e.message for e in errors]}\n{doc}"
+            f"invalid against Phoenix {PHOENIX_SCHEMA_VERSION}: {[e.message for e in errors]}\n{doc}"
         )
 
 
 def test_query_variable_types_exist_in_phoenix_schema():
     """Dependency-free backstop: every declared variable type must be a real
-    Phoenix 17.7.0 type (kills the nonexistent-scalar class, e.g. GlobalID)."""
+    vendored Phoenix schema type (kills the nonexistent-scalar class, e.g. GlobalID)."""
     sdl = PHOENIX_SCHEMA.read_text(encoding="utf-8")
     declared = set(
         re.findall(r"^(?:type|interface|enum|input|scalar|union)\s+(\w+)", sdl, re.M)
@@ -123,11 +127,116 @@ def test_query_variable_types_exist_in_phoenix_schema():
     for doc in docs:
         for var, vtype in re.findall(r"\$(\w+):\s*\[?(\w+)", doc):
             assert vtype in declared, (
-                f"${var}: {vtype} is not a Phoenix 17.7.0 schema type"
+                f"${var}: {vtype} is not a Phoenix {PHOENIX_SCHEMA_VERSION} schema type"
             )
         # Belt-and-suspenders for the original P1: the nonexistent scalar must
         # not reappear in any sent document (comments in the JS may cite it).
         assert "GlobalID" not in doc
+
+
+def _installed_phoenix():
+    """The installed ``phoenix`` package, or skip when there is none.
+
+    The ``test-latest-phoenix`` CI leg installs it, so the tests below run
+    there against the newest published Phoenix.
+    """
+    return pytest.importorskip("phoenix", reason="arize-phoenix not installed")
+
+
+def test_graphql_documents_validate_against_installed_phoenix():
+    """Every document must also validate against the INSTALLED Phoenix.
+
+    The vendored snapshot only proves the documents match the Phoenix it was
+    cut from. Phoenix 20 removed ``Project.spans(rootSpansOnly:)``, and the
+    17.7.0 snapshot kept this suite green while every live span page failed
+    (#122). Validating against the installed package's own schema turns a
+    Phoenix upgrade into a red test rather than an empty panel.
+    """
+    graphql = pytest.importorskip("graphql", reason="graphql-core not installed")
+    phoenix = _installed_phoenix()
+    from phoenix.server.api.schema import build_graphql_schema
+
+    schema = graphql.build_schema(build_graphql_schema().as_str())
+    for doc in _graphql_documents():
+        errors = graphql.validate(schema, graphql.parse(doc))
+        assert not errors, (
+            f"invalid against installed Phoenix {phoenix.__version__}: "
+            f"{[e.message for e in errors]}\n{doc}"
+        )
+
+
+def _span_page_filters(tmp_path: pathlib.Path) -> dict:
+    """Run the shipped ``spanPageFilter`` under node over each page shape."""
+    module = _navigator_module(tmp_path)
+
+    harness = tmp_path / "root_scope.mjs"
+    harness.write_text(
+        """
+import { pathToFileURL } from "node:url";
+
+const [phoenixPath] = process.argv.slice(2);
+const { spanPageFilter, exactAgentFilter, agentFilter } = await import(
+  pathToFileURL(phoenixPath).href
+);
+
+process.stdout.write(
+  JSON.stringify({
+    bare: spanPageFilter(null, { rootOnly: true }),
+    blank: spanPageFilter("", { rootOnly: true }),
+    exact: spanPageFilter(exactAgentFilter("talon"), { rootOnly: true }),
+    widened: spanPageFilter(agentFilter("talon"), { rootOnly: true }),
+    allSpans: spanPageFilter(agentFilter("talon")),
+    unfiltered: spanPageFilter(null),
+    agent: agentFilter("talon"),
+  }),
+);
+""",
+        encoding="utf-8",
+    )
+    proc = subprocess.run(
+        [NODE, str(harness), str(module.parent / "phoenix.js")],
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=True,
+    )
+    return json.loads(proc.stdout)
+
+
+@pytest.mark.skipif(NODE is None, reason="node runtime not available")
+def test_root_only_pages_carry_the_orphan_aware_root_condition(tmp_path):
+    """Root scope travels in the filter, as Phoenix's orphan-aware root.
+
+    17.7's ``rootSpansOnly`` defaulted ``orphanSpanAsRootSpan`` to true, so a
+    span whose parent was never exported still listed as a root. Phoenix 20
+    spells that set ``parent_span is None``. The strict ``parent_id is None``
+    would drop those runs from the Agents and Turns levels.
+    """
+    result = _span_page_filters(tmp_path)
+
+    assert result["bare"] == "parent_span is None"
+    assert result["blank"] == "parent_span is None"
+    assert result["exact"] == (
+        "(attributes[\"kestrel\"][\"agent_name\"] == 'talon') and parent_span is None"
+    )
+    assert result["widened"] == f"({result['agent']}) and parent_span is None"
+    # A page that is not root-only is sent exactly as the caller built it.
+    assert result["allSpans"] == result["agent"]
+    assert result["unfiltered"] is None
+
+
+@pytest.mark.skipif(NODE is None, reason="node runtime not available")
+def test_installed_phoenix_reads_root_pages_as_orphan_aware_roots(tmp_path):
+    """Phoenix's own analyzer agrees: the root-only filters select exactly its
+    orphan-aware roots, and an all-spans filter imposes no root scope."""
+    _installed_phoenix()
+    from phoenix.trace.dsl.filter import root_span_scope
+
+    result = _span_page_filters(tmp_path)
+
+    for key in ("bare", "exact", "widened"):
+        assert root_span_scope(result[key]) == "orphan_aware", (key, result[key])
+    assert root_span_scope(result["allSpans"]) is None
 
 
 @pytest.mark.skipif(NODE is None, reason="node runtime not available")
